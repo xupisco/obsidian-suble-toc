@@ -105,9 +105,7 @@ export class SubtleTocSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Minimap marker width")
-			.setDesc(
-				"Scale the dashed markers (100% is the default). Above 100%, higher-level headings grow progressively more than lower-level headings.",
-			)
+			.setDesc("Scale the dashed markers (100% is the default).")
 			.addSlider((s) =>
 				s
 					.setLimits(50, 200, 10)
