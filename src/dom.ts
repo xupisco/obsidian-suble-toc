@@ -223,16 +223,18 @@ export function scrollToTarget(
 	}
 }
 
-/** Leading list marker + checkbox of a task line, e.g. `- [ ] ` or `1. [ ] `. */
-const TASK_MARKUP = /^\s*(?:[-*+]|\d+[.)])\s+\[.\]\s*/;
+/** Leading blockquote/callout `>` prefixes, list marker and checkbox of a task
+ *  line, e.g. `- [ ] `, `1. [ ] ` or `> - [ ] `. */
+const TASK_MARKUP = /^(?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[.\]\s*/;
 
 /** Strip the list/checkbox markup so only the task's text remains. */
 export function stripTaskMarkup(raw: string): string {
 	return raw.replace(TASK_MARKUP, "").trim();
 }
 
-/** Leading list marker + open checkbox, capturing everything up to the space. */
-const OPEN_TASK_MARKUP = /^(\s*(?:[-*+]|\d+[.)])\s+\[) (\])/;
+/** Leading `>` prefixes (blockquote/callout) + list marker + open checkbox,
+ *  capturing everything up to the space. */
+const OPEN_TASK_MARKUP = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[) (\])/;
 
 /** Column of the space inside `[ ]` on an open-task line, or -1 if not one. */
 function openTaskCheckboxCh(text: unknown): number {
