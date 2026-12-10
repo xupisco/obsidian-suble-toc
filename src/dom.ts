@@ -223,6 +223,14 @@ export function scrollToTarget(
 	}
 }
 
+/** Leading list marker + checkbox of a task line, e.g. `- [ ] ` or `1. [ ] `. */
+const TASK_MARKUP = /^\s*(?:[-*+]|\d+[.)])\s+\[.\]\s*/;
+
+/** Strip the list/checkbox markup so only the task's text remains. */
+export function stripTaskMarkup(raw: string): string {
+	return raw.replace(TASK_MARKUP, "").trim();
+}
+
 /** Leading list marker + open checkbox, capturing everything up to the space. */
 const OPEN_TASK_MARKUP = /^(\s*(?:[-*+]|\d+[.)])\s+\[) (\])/;
 
@@ -234,38 +242,63 @@ function openTaskCheckboxCh(text: unknown): number {
 }
 
 /**
- * Complete the task on `line` (0-based) by flipping `[ ]` -> `[x]`. In edit/live
- * preview it goes through the editor (so it's undoable); in reading mode the
- * editor is a detached buffer whose edits don't persist, so the file is written
- * directly instead. Returns false if that line isn't an open task.
+ * Current 0-based line of the open task `task` in `lines`, or -1 if it's gone.
+ * A task's line comes from a snapshot that goes stale as soon as the note is
+ * edited (and the metadata cache lags the editor anyway), so the line is only
+ * trusted while it still holds that same open task. Otherwise the nearest open
+ * task with identical text wins; never a different task that merely moved
+ * onto the old line.
  */
-export function completeTask(view: MarkdownView, line: number): boolean {
+export function findOpenTaskLine(lines: string[], task: NavTarget): number {
+	const isTask = (i: number) =>
+		openTaskCheckboxCh(lines[i]) >= 0 && stripTaskMarkup(lines[i]) === task.text;
+	if (isTask(task.line)) return task.line;
+	let best = -1;
+	for (let i = 0; i < lines.length; i++) {
+		if (isTask(i) && (best < 0 || Math.abs(i - task.line) < Math.abs(best - task.line))) {
+			best = i;
+		}
+	}
+	return best;
+}
+
+/**
+ * Complete `task` by flipping its `[ ]` -> `[x]`. In edit/live preview it goes
+ * through the editor (so it's undoable); in reading mode the editor is a
+ * detached buffer whose edits don't persist, so the file is written directly
+ * instead. Returns the line that was completed, or -1 if the task is gone.
+ */
+export function completeTask(view: MarkdownView, task: NavTarget): number {
 	try {
 		if (view.getMode() !== "preview") {
 			const editor = view.editor;
 			if (editor) {
+				const line = findOpenTaskLine(editor.getValue().split("\n"), task);
+				if (line < 0) return -1;
 				const ch = openTaskCheckboxCh(editor.getLine(line));
-				if (ch < 0) return false;
 				editor.replaceRange("x", { line, ch }, { line, ch: ch + 1 });
-				return true;
+				return line;
 			}
 		}
 
 		// Reading mode (or no editor): rewrite the file atomically.
 		const file = view.file;
-		if (!file || openTaskCheckboxCh(view.getViewData().split("\n")[line]) < 0) return false;
+		if (!file) return -1;
+		const line = findOpenTaskLine(view.getViewData().split("\n"), task);
+		if (line < 0) return -1;
 		void view.app.vault
 			.process(file, (data) => {
 				const lines = data.split("\n");
-				const ch = openTaskCheckboxCh(lines[line]);
-				if (ch >= 0) lines[line] = lines[line].slice(0, ch) + "x" + lines[line].slice(ch + 1);
+				const at = findOpenTaskLine(lines, { text: task.text, line });
+				const ch = at >= 0 ? openTaskCheckboxCh(lines[at]) : -1;
+				if (ch >= 0) lines[at] = lines[at].slice(0, ch) + "x" + lines[at].slice(ch + 1);
 				return lines.join("\n");
 			})
 			.catch((e) => console.error("Subtle TOC: failed to complete task", e));
-		return true;
+		return line;
 	} catch (e) {
 		console.error("Subtle TOC: failed to complete task", e);
-		return false;
+		return -1;
 	}
 }
 
