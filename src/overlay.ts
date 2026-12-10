@@ -233,6 +233,15 @@ export class TocOverlay {
 	/** Switch the visible list; the tab bar itself only appears when both exist. */
 	private selectTab(tab: TocTab): void {
 		if (tab !== "headings") this.restoreHoverPreview();
+		// The popover is centred on the edge, so a shorter tab would shrink it
+		// from both ends and pull the tab bar out from under the pointer, which
+		// then closes it. While open, only let it grow; open() resets this. Capped
+		// at the CSS max-height (min-height would otherwise win over it if the
+		// window shrinks while the popover is open).
+		if (this.isOpen && tab !== this.activeTab) {
+			const height = this.popoverEl.getBoundingClientRect().height;
+			this.popoverEl.style.minHeight = `min(${height}px, 50vh)`;
+		}
 		this.activeTab = tab;
 		this.rootEl.toggleClass("is-tab-headings", tab === "headings");
 		this.rootEl.toggleClass("is-tab-tasks", tab === "tasks");
@@ -671,6 +680,9 @@ export class TocOverlay {
 		// Preserve the last-used tab, correcting only if it has no content here.
 		this.ensureValidTab();
 
+		// Drop the height lock from the previous open (see selectTab) while still
+		// hidden, so each open starts at the active tab's natural height.
+		this.popoverEl.style.removeProperty("min-height");
 		this.isOpen = true;
 		this.rootEl.addClass("is-open");
 		if (this.activeTab === "headings" && this.activeIndex >= 0) {
