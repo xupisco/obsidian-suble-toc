@@ -1,6 +1,13 @@
-import { CachedMetadata, MarkdownView } from "obsidian";
+import { CachedMetadata, MarkdownView, TFile } from "obsidian";
 import { HeadingItem, TaskItem } from "./types";
-import { completeTask, getActiveHeadingIndex, getScroller, scrollToTarget } from "./dom";
+import {
+	completeTask,
+	findOpenTaskLine,
+	getActiveHeadingIndex,
+	getScroller,
+	scrollToTarget,
+	stripTaskMarkup,
+} from "./dom";
 import type SubtleTocPlugin from "./main";
 
 type TocTab = "headings" | "tasks";
@@ -8,14 +15,6 @@ type TocTab = "headings" | "tasks";
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Extra hierarchy spread applied only to minimap widths above 100%. */
 const MINIMAP_HIERARCHY_SPREAD = 0.5;
-
-/** Leading list marker + checkbox of a task line, e.g. `- [ ] ` or `1. [ ] `. */
-const TASK_MARKUP = /^\s*(?:[-*+]|\d+[.)])\s+\[.\]\s*/;
-
-/** Strip the list/checkbox markup so only the task's text remains. */
-function stripTaskMarkup(raw: string): string {
-	return raw.replace(TASK_MARKUP, "").trim();
-}
 
 type SvgChild = [tag: string, attrs: Record<string, string>];
 
@@ -92,6 +91,9 @@ export class TocOverlay {
 	/** Lines completed via the TOC this session — filtered out so a struck task
 	 *  stays hidden on the next open even before the metadata cache catches up. */
 	private completedLines = new Set<number>();
+	/** Note the overlay last rendered. A MarkdownView is reused when its tab
+	 *  opens another note, so a change here invalidates all line-based state. */
+	private file: TFile | null = null;
 	private activeIndex = -1;
 	/** Starts on the configured default tab, then follows the last-used one. */
 	private activeTab: TocTab;
@@ -325,6 +327,13 @@ export class TocOverlay {
 
 		const file = this.view.file;
 		const cache = file ? this.plugin.app.metadataCache.getFileCache(file) : null;
+		// Another note in the same tab: the task snapshot and completed lines
+		// belong to the previous note, so drop them and rebuild even while open.
+		const fileChanged = file !== this.file;
+		if (fileChanged) {
+			this.file = file;
+			this.completedLines.clear();
+		}
 
 		const { minLevel, maxLevel, show, showMinimap } = this.settings;
 		this.headings =
@@ -337,7 +346,7 @@ export class TocOverlay {
 		// While the popover is open, keep the current task snapshot so completing a
 		// task strikes its row instead of yanking it out; it's rebuilt on the next
 		// open(). Heading level range deliberately does not apply to tasks.
-		if (!this.isOpen) this.refreshTasks(cache);
+		if (!this.isOpen || fileChanged) this.refreshTasks(cache);
 
 		const hasHeadings = this.headings.length > 0;
 		const hasTasks = this.tasks.length > 0;
@@ -351,7 +360,7 @@ export class TocOverlay {
 		// Preserve the last-used tab across opens; only correct it when the current
 		// tab has no content in this note. Skipped while open so a background
 		// refresh never yanks the popover to another tab.
-		if (!this.isOpen) this.ensureValidTab();
+		if (!this.isOpen || fileChanged) this.ensureValidTab();
 
 		this.buildMinimap();
 		this.buildList();
@@ -501,8 +510,9 @@ export class TocOverlay {
 	private completeTaskAt(index: number, itemEl: HTMLElement): void {
 		const task = this.tasks[index];
 		if (!task || itemEl.hasClass("is-done")) return;
-		if (!completeTask(this.view, task.line)) return;
-		this.completedLines.add(task.line);
+		const line = completeTask(this.view, task);
+		if (line < 0) return;
+		this.completedLines.add(line);
 		itemEl.addClass("is-done");
 		itemEl
 			.querySelector<HTMLElement>(".subtle-toc-task-check")
@@ -649,8 +659,11 @@ export class TocOverlay {
 		if (!task) return;
 		this.commitHoverPreview();
 		this.beginNavigation();
+		// The snapshot's line may be stale; follow the task if it moved.
+		const line = findOpenTaskLine(this.view.getViewData().split("\n"), task);
+		const target = line >= 0 ? { text: task.text, line } : task;
 		// Same scroll/flow as headings (incl. is-flashing); no active highlight.
-		scrollToTarget(this.view, task, this.settings.smoothScroll, "task");
+		scrollToTarget(this.view, target, this.settings.smoothScroll, "task");
 	}
 
 	/** Briefly preview an item from the minimap without navigating. */
